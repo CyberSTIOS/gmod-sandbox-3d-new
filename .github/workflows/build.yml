@@ -13,6 +13,83 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Generate AppIcon PNG
+        shell: python3
+        run: |
+          import struct, zlib, math
+
+          w, h = 1024, 1024
+          raw = bytearray()
+
+          # Font 5x7 for lowercase 'g'
+          glyph_g = [
+              ".....",
+              ".###.",
+              "#...#",
+              "#...#",
+              ".####",
+              "....#",
+              ".###."
+          ]
+
+          def is_in_g(x, y):
+              # Map pixel (x, y) to glyph coordinates
+              gx0, gy0 = 260, 220
+              gw, gh = 504, 620
+              if x < gx0 or x >= gx0 + gw or y < gy0 or y >= gy0 + gh:
+                  return False
+              # Rounded bowl + descender + hook
+              nx = (x - gx0) / float(gw)
+              ny = (y - gy0) / float(gh)
+              # Upper/mid bowl
+              cx, cy = 0.50, 0.42
+              rx, ry = 0.36, 0.28
+              dx = (nx - cx) / rx
+              dy = (ny - cy) / ry
+              d = math.sqrt(dx * dx + dy * dy)
+              in_bowl_ring = (0.58 <= d <= 1.02) and (ny <= 0.72)
+              # Right vertical stem going down
+              in_stem = (0.70 <= nx <= 0.88) and (0.16 <= ny <= 0.82)
+              # Bottom tail curve
+              tcx, tcy = 0.52, 0.78
+              tdx = (nx - tcx) / 0.34
+              tdy = (ny - tcy) / 0.18
+              td = math.sqrt(tdx * tdx + tdy * tdy)
+              in_tail = (0.52 <= td <= 1.02) and (ny >= 0.72)
+              return in_bowl_ring or in_stem or in_tail
+
+          cell = 64
+          for y in range(h):
+              raw.append(0)
+              for x in range(w):
+                  # Outer rounded card border in black
+                  in_card_x = (72 <= x <= w - 72)
+                  in_card_y = (72 <= y <= h - 72)
+                  if not (in_card_x and in_card_y):
+                      raw.extend((10, 10, 14, 255))
+                      continue
+
+                  if is_in_g(x, y):
+                      raw.extend((255, 255, 255, 255))
+                  else:
+                      cx = (x - 72) // cell
+                      cy = (y - 72) // cell
+                      if (cx + cy) % 2 == 0:
+                          raw.extend((255, 0, 220, 255))
+                      else:
+                          raw.extend((18, 18, 24, 255))
+
+          def png_chunk(tag, data):
+              crc = zlib.crc32(tag + data) & 0xffffffff
+              return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
+
+          ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
+          idat = zlib.compress(bytes(raw), level=6)
+          png_bytes = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", idat) + png_chunk(b"IEND", b"")
+
+          with open("AppIcon.png", "wb") as f:
+              f.write(png_bytes)
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -41,6 +118,8 @@ jobs:
         run: |
           APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" -maxdepth 1 | head -n 1)
           test -n "$APP_PATH"
+          cp AppIcon.png "$APP_PATH/AppIcon60x60@2x.png" || true
+          cp AppIcon.png "$APP_PATH/AppIcon60x60@3x.png" || true
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -r GModSandbox3D.ipa Payload
