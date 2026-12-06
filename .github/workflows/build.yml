@@ -1,14 +1,16 @@
-name: Build TrollStore IPA
+name: Build iOS App
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: macos-15
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -17,49 +19,32 @@ jobs:
         run: brew install xcodegen
 
       - name: Generate Xcode project
-        run: xcodegen generate --spec project.yml
+        run: xcodegen generate
 
       - name: Build iOS app
-        shell: bash
         run: |
           set -o pipefail
-          PROJ_PATH=$(find . -maxdepth 2 -name "*.xcodeproj" | head -n 1)
-          test -n "$PROJ_PATH"
-          SCHEME_NAME=$(basename "$PROJ_PATH" .xcodeproj)
           xcodebuild \
-            -project "$PROJ_PATH" \
-            -scheme "$SCHEME_NAME" \
+            -project ./GModSandbox3D.xcodeproj \
+            -scheme GModSandbox3D \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO | tee build.log || {
-            echo "=== SWIFT / XCODE ERRORS ==="
-            grep -E "error:|BUILD FAILED" build.log || true
-            exit 1
-          }
+            CODE_SIGNING_ALLOWED=NO
 
       - name: Package IPA
-        shell: bash
         run: |
-          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" -maxdepth 1 | head -n 1)
-          test -n "$APP_PATH"
-
-          if [ -f "$APP_PATH/Info.plist" ]; then
-            /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName GMODBeta.0.2" "$APP_PATH/Info.plist" 2>/dev/null || \
-            /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string GMODBeta.0.2" "$APP_PATH/Info.plist"
-            /usr/libexec/PlistBuddy -c "Set :CFBundleName GMODBeta.0.2" "$APP_PATH/Info.plist" 2>/dev/null || \
-            /usr/libexec/PlistBuddy -c "Add :CFBundleName string GMODBeta.0.2" "$APP_PATH/Info.plist"
-          fi
-
-          rm -rf Payload
           mkdir -p Payload
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" -maxdepth 1 | head -n 1)
+          echo "Found app: $APP_PATH"
           cp -R "$APP_PATH" Payload/
-          zip -r "GMODBeta.0.2.ipa" Payload
+          zip -r GModSandbox3D.ipa Payload
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GMODBeta.0.2-IPA
-          path: GMODBeta.0.2.ipa
+          name: GModSandbox3D-ipa
+          path: GModSandbox3D.ipa
