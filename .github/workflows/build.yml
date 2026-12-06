@@ -13,65 +13,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Generate AppIcon PNG
-        shell: bash
-        run: |
-          swift -e '
-          import UIKit
-
-          let size = CGSize(width: 1024, height: 1024)
-          let renderer = UIGraphicsImageRenderer(size: size)
-          let image = renderer.image { ctx in
-              let cg = ctx.cgContext
-
-              cg.setFillColor(UIColor(red: 0.04, green: 0.04, blue: 0.06, alpha: 1.0).cgColor)
-              cg.fill(CGRect(origin: .zero, size: size))
-
-              let cardRect = CGRect(x: 72, y: 72, width: 880, height: 880)
-              let cardPath = UIBezierPath(roundedRect: cardRect, cornerRadius: 110)
-              cg.saveGState()
-              cardPath.addClip()
-
-              let cell: CGFloat = 64
-              let cols = Int(ceil(cardRect.width / cell))
-              let rows = Int(ceil(cardRect.height / cell))
-              for r in 0..<rows {
-                  for c in 0..<cols {
-                      let isPink = (r + c) % 2 == 0
-                      let color = isPink
-                          ? UIColor(red: 1.0, green: 0.0, blue: 0.86, alpha: 1.0)
-                          : UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 1.0)
-                      cg.setFillColor(color.cgColor)
-                      let rect = CGRect(
-                          x: cardRect.minX + CGFloat(c) * cell,
-                          y: cardRect.minY + CGFloat(r) * cell,
-                          width: cell,
-                          height: cell
-                      )
-                      cg.fill(rect)
-                  }
-              }
-
-              let glyph = "g" as NSString
-              let attrs: [NSAttributedString.Key: Any] = [
-                  .font: UIFont.systemFont(ofSize: 640, weight: .black),
-                  .foregroundColor: UIColor.white
-              ]
-              let textSize = glyph.size(withAttributes: attrs)
-              let textOrigin = CGPoint(
-                  x: cardRect.midX - textSize.width * 0.5,
-                  y: cardRect.midY - textSize.height * 0.54
-              )
-              glyph.draw(at: textOrigin, withAttributes: attrs)
-
-              cg.restoreGState()
-          }
-
-          if let data = image.pngData() {
-              try? data.write(to: URL(fileURLWithPath: "AppIcon.png"))
-          }
-          '
-
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -84,10 +25,7 @@ jobs:
           set -o pipefail
           PROJ_PATH=$(find . -maxdepth 2 -name "*.xcodeproj" | head -n 1)
           test -n "$PROJ_PATH"
-          SCHEME_NAME=$(xcodebuild -list -json -project "$PROJ_PATH" | python3 -c 'import sys, json; d=json.load(sys.stdin); s=d.get("project",{}).get("schemes",[]); print(s[0] if s else "")' 2>/dev/null || true)
-          if [ -z "$SCHEME_NAME" ]; then
-            SCHEME_NAME=$(basename "$PROJ_PATH" .xcodeproj)
-          fi
+          SCHEME_NAME=$(basename "$PROJ_PATH" .xcodeproj)
           xcodebuild \
             -project "$PROJ_PATH" \
             -scheme "$SCHEME_NAME" \
@@ -114,9 +52,6 @@ jobs:
             /usr/libexec/PlistBuddy -c "Set :CFBundleName GMODBeta.0.2" "$APP_PATH/Info.plist" 2>/dev/null || \
             /usr/libexec/PlistBuddy -c "Add :CFBundleName string GMODBeta.0.2" "$APP_PATH/Info.plist"
           fi
-
-          cp AppIcon.png "$APP_PATH/AppIcon60x60@2x.png" 2>/dev/null || true
-          cp AppIcon.png "$APP_PATH/AppIcon60x60@3x.png" 2>/dev/null || true
 
           rm -rf Payload
           mkdir -p Payload
