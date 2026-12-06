@@ -14,81 +14,63 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Generate AppIcon PNG
-        shell: python3
+        shell: bash
         run: |
-          import struct, zlib, math
+          swift -e '
+          import UIKit
 
-          w, h = 1024, 1024
-          raw = bytearray()
+          let size = CGSize(width: 1024, height: 1024)
+          let renderer = UIGraphicsImageRenderer(size: size)
+          let image = renderer.image { ctx in
+              let cg = ctx.cgContext
 
-          # Font 5x7 for lowercase 'g'
-          glyph_g = [
-              ".....",
-              ".###.",
-              "#...#",
-              "#...#",
-              ".####",
-              "....#",
-              ".###."
-          ]
+              cg.setFillColor(UIColor(red: 0.04, green: 0.04, blue: 0.06, alpha: 1.0).cgColor)
+              cg.fill(CGRect(origin: .zero, size: size))
 
-          def is_in_g(x, y):
-              # Map pixel (x, y) to glyph coordinates
-              gx0, gy0 = 260, 220
-              gw, gh = 504, 620
-              if x < gx0 or x >= gx0 + gw or y < gy0 or y >= gy0 + gh:
-                  return False
-              # Rounded bowl + descender + hook
-              nx = (x - gx0) / float(gw)
-              ny = (y - gy0) / float(gh)
-              # Upper/mid bowl
-              cx, cy = 0.50, 0.42
-              rx, ry = 0.36, 0.28
-              dx = (nx - cx) / rx
-              dy = (ny - cy) / ry
-              d = math.sqrt(dx * dx + dy * dy)
-              in_bowl_ring = (0.58 <= d <= 1.02) and (ny <= 0.72)
-              # Right vertical stem going down
-              in_stem = (0.70 <= nx <= 0.88) and (0.16 <= ny <= 0.82)
-              # Bottom tail curve
-              tcx, tcy = 0.52, 0.78
-              tdx = (nx - tcx) / 0.34
-              tdy = (ny - tcy) / 0.18
-              td = math.sqrt(tdx * tdx + tdy * tdy)
-              in_tail = (0.52 <= td <= 1.02) and (ny >= 0.72)
-              return in_bowl_ring or in_stem or in_tail
+              let cardRect = CGRect(x: 72, y: 72, width: 880, height: 880)
+              let cardPath = UIBezierPath(roundedRect: cardRect, cornerRadius: 110)
+              cg.saveGState()
+              cardPath.addClip()
 
-          cell = 64
-          for y in range(h):
-              raw.append(0)
-              for x in range(w):
-                  # Outer rounded card border in black
-                  in_card_x = (72 <= x <= w - 72)
-                  in_card_y = (72 <= y <= h - 72)
-                  if not (in_card_x and in_card_y):
-                      raw.extend((10, 10, 14, 255))
-                      continue
+              let cell: CGFloat = 64
+              let cols = Int(ceil(cardRect.width / cell))
+              let rows = Int(ceil(cardRect.height / cell))
+              for r in 0..<rows {
+                  for c in 0..<cols {
+                      let isPink = (r + c) % 2 == 0
+                      let color = isPink
+                          ? UIColor(red: 1.0, green: 0.0, blue: 0.86, alpha: 1.0)
+                          : UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 1.0)
+                      cg.setFillColor(color.cgColor)
+                      let rect = CGRect(
+                          x: cardRect.minX + CGFloat(c) * cell,
+                          y: cardRect.minY + CGFloat(r) * cell,
+                          width: cell,
+                          height: cell
+                      )
+                      cg.fill(rect)
+                  }
+              }
 
-                  if is_in_g(x, y):
-                      raw.extend((255, 255, 255, 255))
-                  else:
-                      cx = (x - 72) // cell
-                      cy = (y - 72) // cell
-                      if (cx + cy) % 2 == 0:
-                          raw.extend((255, 0, 220, 255))
-                      else:
-                          raw.extend((18, 18, 24, 255))
+              let glyph = "g" as NSString
+              let attrs: [NSAttributedString.Key: Any] = [
+                  .font: UIFont.systemFont(ofSize: 640, weight: .black),
+                  .foregroundColor: UIColor.white
+              ]
+              let textSize = glyph.size(withAttributes: attrs)
+              let textOrigin = CGPoint(
+                  x: cardRect.midX - textSize.width * 0.5,
+                  y: cardRect.midY - textSize.height * 0.54
+              )
+              glyph.draw(at: textOrigin, withAttributes: attrs)
 
-          def png_chunk(tag, data):
-              crc = zlib.crc32(tag + data) & 0xffffffff
-              return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
+              cg.restoreGState()
+          }
 
-          ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
-          idat = zlib.compress(bytes(raw), level=6)
-          png_bytes = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", idat) + png_chunk(b"IEND", b"")
-
-          with open("AppIcon.png", "wb") as f:
-              f.write(png_bytes)
+          if let data = image.pngData() {
+              try? data.write(to: URL(fileURLWithPath: "AppIcon.png"))
+          }
+          '
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -100,9 +82,15 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          PROJ_PATH=$(find . -maxdepth 2 -name "*.xcodeproj" | head -n 1)
+          test -n "$PROJ_PATH"
+          SCHEME_NAME=$(xcodebuild -list -json -project "$PROJ_PATH" | python3 -c 'import sys, json; d=json.load(sys.stdin); s=d.get("project",{}).get("schemes",[]); print(s[0] if s else "")' 2>/dev/null || true)
+          if [ -z "$SCHEME_NAME" ]; then
+            SCHEME_NAME=$(basename "$PROJ_PATH" .xcodeproj)
+          fi
           xcodebuild \
-            -project GModSandbox3D.xcodeproj \
-            -scheme GModSandbox3D \
+            -project "$PROJ_PATH" \
+            -scheme "$SCHEME_NAME" \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -115,17 +103,28 @@ jobs:
           }
 
       - name: Package IPA
+        shell: bash
         run: |
           APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" -maxdepth 1 | head -n 1)
           test -n "$APP_PATH"
-          cp AppIcon.png "$APP_PATH/AppIcon60x60@2x.png" || true
-          cp AppIcon.png "$APP_PATH/AppIcon60x60@3x.png" || true
+
+          if [ -f "$APP_PATH/Info.plist" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName GMODBeta.0.2" "$APP_PATH/Info.plist" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string GMODBeta.0.2" "$APP_PATH/Info.plist"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleName GMODBeta.0.2" "$APP_PATH/Info.plist" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleName string GMODBeta.0.2" "$APP_PATH/Info.plist"
+          fi
+
+          cp AppIcon.png "$APP_PATH/AppIcon60x60@2x.png" 2>/dev/null || true
+          cp AppIcon.png "$APP_PATH/AppIcon60x60@3x.png" 2>/dev/null || true
+
+          rm -rf Payload
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -r GModSandbox3D.ipa Payload
+          zip -r "GMODBeta.0.2.ipa" Payload
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GModSandbox3D-IPA
-          path: GModSandbox3D.ipa
+          name: GMODBeta.0.2-IPA
+          path: GMODBeta.0.2.ipa
